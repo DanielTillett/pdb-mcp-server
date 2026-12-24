@@ -9,7 +9,7 @@ A Model Context Protocol (MCP) server that provides access to the Protein Data B
 
 - **search_structures**: Search PDB database for protein structures by keyword, protein name, or PDB ID
 - **get_structure_info**: Get detailed information for a specific PDB structure
-- **download_structure**: Download structure coordinates in various formats (PDB, mmCIF, mmTF, XML)
+- **download_structure**: Download structure coordinates in various formats (PDB, mmCIF, XML)
 - **search_by_uniprot**: Find PDB structures associated with a UniProt accession
 - **get_structure_quality**: Get structure quality metrics and validation data
 
@@ -17,10 +17,6 @@ A Model Context Protocol (MCP) server that provides access to the Protein Data B
 
 - **pdb://structure/{pdb_id}**: Complete structure information for a PDB ID
 - **pdb://coordinates/{pdb_id}**: Structure coordinates in PDB format
-- **pdb://mmcif/{pdb_id}**: Structure data in mmCIF format
-- **pdb://validation/{pdb_id}**: Structure validation data and quality metrics
-- **pdb://ligands/{pdb_id}**: Ligand and binding site information
-- **pdb://search/{query}**: Search results for structures matching the query
 
 ## Installation
 
@@ -91,23 +87,9 @@ This server integrates with:
 - **RCSB PDB Search API** (https://search.rcsb.org/): For advanced search capabilities
 - **RCSB PDB File Download** (https://files.rcsb.org/): For structure file downloads
 
-## Structure Data Formats
+## Structure data and quality
 
-- **PDB**: Original Protein Data Bank format
-- **mmCIF**: Macromolecular Crystallographic Information File (newer standard)
-- **mmTF**: Macromolecular Transmission Format (binary, compressed)
-- **XML**: Extensible Markup Language format
-
-## Quality Metrics
-
-The server provides various structure quality indicators:
-
-- Resolution (for X-ray crystallography)
-- R-work and R-free values
-- Ramachandran plot statistics
-- Clash scores
-- Rotamer outliers
-- Model validation scores
+The supported formats are PDB, mmCIF and XML. Assembly downloads accept PDB or mmCIF. Quality results include the first reported resolution, R-work and R-free values when available. Missing values are null. The server does not assign an overall rating.
 
 ## Complementary Servers
 
@@ -149,9 +131,16 @@ This project is developed by **Augmented Nature**
 ## Citation
 If you use this project in your research or publications, please cite it as follows:
 
-```bibtex @misc{pdbmcp2025, 
+```bibtex
+@misc{pdbmcp2025,
 author = {Moudather Chelbi},
 title = {Protein Data Bank (PDB) MCP Server},
 year = {2025},
 howpublished = {https://github.com/Augmented-Nature/PDB-MCP-Server},
 note = {Accessed: 2025-06-29}
+}
+```
+
+## Local checks
+
+Use Node.js 26 or later. Run `npm ci` and `npm test` to compile and test over MCP stdio using offline fixtures. Run `npm start` to start the built server.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,32 +8,11 @@ import {
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  type Tool,
   McpError,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
-
-// PDB API interfaces
-interface PDBEntry {
-  identifier: string;
-  title: string;
-  structure_id: string;
-  experimental_method: string[];
-  resolution?: number;
-  release_date: string;
-  revision_date: string;
-  deposited_date: string;
-  organism_scientific_name?: string[];
-  organism_common_name?: string[];
-  expression_host_scientific_name?: string[];
-  assembly_count: number;
-  entity_count: number;
-  polymer_entity_count: number;
-  uniprot_accession?: string[];
-  pfam_accession?: string[];
-  ec_number?: string[];
-  go_id?: string[];
-}
 
 // Type guards and validation functions
 const isValidPDBIdArgs = (
@@ -50,14 +30,14 @@ const isValidPDBIdArgs = (
 
 const isValidDownloadArgs = (
   args: any
-): args is { pdb_id: string; format?: 'pdb' | 'mmcif' | 'mmtf' | 'xml'; assembly_id?: string } => {
+): args is { pdb_id: string; format?: 'pdb' | 'mmcif' | 'xml'; assembly_id?: string } => {
   return (
     typeof args === 'object' &&
     args !== null &&
     typeof args.pdb_id === 'string' &&
     args.pdb_id.length === 4 &&
     /^[0-9][a-zA-Z0-9]{3}$/i.test(args.pdb_id) &&
-    (args.format === undefined || ['pdb', 'mmcif', 'mmtf', 'xml'].includes(args.format)) &&
+    (args.format === undefined || ['pdb', 'mmcif', 'xml'].includes(args.format)) &&
     (args.assembly_id === undefined || typeof args.assembly_id === 'string')
   );
 };
@@ -76,6 +56,15 @@ const isValidSearchArgs = (
     (args.resolution_range === undefined || typeof args.resolution_range === 'string')
   );
 };
+
+async function download(url: string) {
+  const response = await axios.get(url, { timeout: 30000, responseType: 'text' });
+  const data = response.data;
+  if (typeof data !== 'string' || !data.trim() || /^\s*(?:<!doctype\s+html|<html\b)/i.test(data)) {
+    throw new Error('Invalid PDB file response');
+  }
+  return response;
+}
 
 class PDBServer {
   private server: Server;
@@ -116,6 +105,16 @@ class PDBServer {
       },
     });
 
+    this.apiClient.interceptors.response.use(response => {
+      if (!response.data?.rcsb_id) throw new Error('Invalid RCSB entry');
+      return response;
+    });
+    this.rcsb_apiClient.interceptors.response.use(response => {
+      if (response.status === 204) response.data = { total_count: 0, result_set: [] };
+      if (!Array.isArray(response.data?.result_set)) throw new Error('Invalid RCSB search response');
+      return response;
+    });
+
     this.setupResourceHandlers();
     this.setupToolHandlers();
 
@@ -128,6 +127,7 @@ class PDBServer {
   }
 
   private setupResourceHandlers() {
+    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
     // List available resource templates
     this.server.setRequestHandler(
       ListResourceTemplatesRequestSchema,
@@ -144,30 +144,6 @@ class PDBServer {
             name: 'PDB coordinates',
             mimeType: 'chemical/x-pdb',
             description: 'Structure coordinates in PDB format',
-          },
-          {
-            uriTemplate: 'pdb://mmcif/{pdb_id}',
-            name: 'PDB mmCIF format',
-            mimeType: 'chemical/x-mmcif',
-            description: 'Structure data in mmCIF format',
-          },
-          {
-            uriTemplate: 'pdb://validation/{pdb_id}',
-            name: 'PDB validation report',
-            mimeType: 'application/json',
-            description: 'Structure validation data and quality metrics',
-          },
-          {
-            uriTemplate: 'pdb://ligands/{pdb_id}',
-            name: 'PDB ligands',
-            mimeType: 'application/json',
-            description: 'Ligand and binding site information',
-          },
-          {
-            uriTemplate: 'pdb://search/{query}',
-            name: 'PDB search results',
-            mimeType: 'application/json',
-            description: 'Search results for structures matching the query',
           },
         ],
       })
@@ -208,7 +184,7 @@ class PDBServer {
         if (coordinatesMatch) {
           const pdbId = coordinatesMatch[1].toLowerCase();
           try {
-            const response = await axios.get(`https://files.rcsb.org/download/${pdbId}.pdb`);
+            const response = await download(`https://files.rcsb.org/download/${pdbId}.pdb`);
 
             return {
               contents: [
@@ -236,19 +212,20 @@ class PDBServer {
   }
 
   private setupToolHandlers() {
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    const catalog: { tools: Tool[] } = {
       tools: [
         {
           name: 'search_structures',
           description: 'Search PDB database for protein structures by keyword, protein name, or PDB ID',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              query: { type: 'string', description: 'Search query (protein name, keyword, PDB ID, etc.)' },
-              limit: { type: 'number', description: 'Number of results to return (1-1000, default: 25)', minimum: 1, maximum: 1000 },
-              sort_by: { type: 'string', description: 'Sort results by (release_date, resolution, etc.)' },
-              experimental_method: { type: 'string', description: 'Filter by experimental method (X-RAY, NMR, ELECTRON MICROSCOPY)' },
-              resolution_range: { type: 'string', description: 'Resolution range filter (e.g., "1.0-2.0")' },
+              query: { type: 'string', pattern: '\\S', description: 'Search query (protein name, keyword, PDB ID, etc.)' },
+              limit: { type: 'integer', description: 'Number of results to return (1-1000, default: 25)', minimum: 1, maximum: 1000 },
+              sort_by: { type: 'string', pattern: '\\S', description: 'Sort results by (release_date, resolution, etc.)' },
+              experimental_method: { type: 'string', pattern: '\\S', description: 'Filter by experimental method (X-RAY, NMR, ELECTRON MICROSCOPY)' },
+              resolution_range: { type: 'string', pattern: '\\S', description: 'Resolution range filter (e.g., "1.0-2.0")' },
             },
             required: ['query'],
           },
@@ -258,8 +235,9 @@ class PDBServer {
           description: 'Get detailed information for a specific PDB structure',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              pdb_id: { type: 'string', description: 'PDB ID (4-character code, e.g., 1ABC)' },
+              pdb_id: { type: 'string', pattern: '\\S', description: 'PDB ID (4-character code, e.g., 1ABC)' },
               format: { type: 'string', enum: ['json', 'pdb', 'mmcif', 'xml'], description: 'Output format (default: json)' },
             },
             required: ['pdb_id'],
@@ -270,10 +248,11 @@ class PDBServer {
           description: 'Download structure coordinates in various formats',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              pdb_id: { type: 'string', description: 'PDB ID (4-character code)' },
-              format: { type: 'string', enum: ['pdb', 'mmcif', 'mmtf', 'xml'], description: 'File format (default: pdb)' },
-              assembly_id: { type: 'string', description: 'Biological assembly ID (optional)' },
+              pdb_id: { type: 'string', pattern: '\\S', description: 'PDB ID (4-character code)' },
+              format: { type: 'string', enum: ['pdb', 'mmcif', 'xml'], description: 'File format (default: pdb)' },
+              assembly_id: { type: 'string', pattern: '^[1-9][0-9]*$', description: 'Biological assembly ID (optional)' },
             },
             required: ['pdb_id'],
           },
@@ -283,9 +262,10 @@ class PDBServer {
           description: 'Find PDB structures associated with a UniProt accession',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              uniprot_id: { type: 'string', description: 'UniProt accession number' },
-              limit: { type: 'number', description: 'Number of results to return (1-1000, default: 25)', minimum: 1, maximum: 1000 },
+              uniprot_id: { type: 'string', pattern: '\\S', description: 'UniProt accession number' },
+              limit: { type: 'integer', description: 'Number of results to return (1-1000, default: 25)', minimum: 1, maximum: 1000 },
             },
             required: ['uniprot_id'],
           },
@@ -295,17 +275,23 @@ class PDBServer {
           description: 'Get structure quality metrics and validation data',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              pdb_id: { type: 'string', description: 'PDB ID (4-character code)' },
+              pdb_id: { type: 'string', pattern: '\\S', description: 'PDB ID (4-character code)' },
             },
             required: ['pdb_id'],
           },
         },
       ],
-    }));
+    };
+    const ajv = new AjvJsonSchemaValidator();
+    const validators = new Map(catalog.tools.map(tool => [tool.name, ajv.getValidator(tool.inputSchema)]));
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => catalog);
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
       const { name, arguments: args } = request.params;
+      const check = validators.get(name)?.(args ?? {});
+      if (check && !check.valid) throw new McpError(ErrorCode.InvalidParams, check.errorMessage);
 
       switch (name) {
         case 'search_structures':
@@ -351,8 +337,9 @@ class PDBServer {
           results_content_type: ["experimental"],
           sort: [
             {
-              sort_by: args.sort_by || "score",
-              direction: "desc"
+              sort_by: args.sort_by === 'resolution' ? 'rcsb_entry_info.resolution_combined'
+                : args.sort_by === 'release_date' ? 'rcsb_accession_info.initial_release_date' : args.sort_by || 'score',
+              direction: args.sort_by === 'resolution' ? 'asc' : 'desc'
             }
           ]
         }
@@ -363,20 +350,22 @@ class PDBServer {
         const filters = [];
 
         if (args.experimental_method) {
-          filters.push({
-            type: "terminal",
-            service: "text",
-            parameters: {
-              attribute: "exptl.method",
-              operator: "exact_match",
-              value: args.experimental_method
-            }
-          });
+          const method = args.experimental_method.trim().toUpperCase();
+          const methods = method === 'NMR' ? ['SOLUTION NMR', 'SOLID-STATE NMR']
+            : [method === 'X-RAY' ? 'X-RAY DIFFRACTION' : method];
+          const nodes = methods.map(value => ({
+            type: 'terminal',
+            service: 'text',
+            parameters: { attribute: 'exptl.method', operator: 'exact_match', value },
+          }));
+          filters.push(nodes.length === 1 ? nodes[0] : { type: 'group', logical_operator: 'or', nodes });
         }
 
         if (args.resolution_range) {
           const [min, max] = args.resolution_range.split('-').map(Number);
-          if (min && max) {
+          if (!/^\d+(?:\.\d+)?-\d+(?:\.\d+)?$/.test(args.resolution_range) || min > max || max <= 0) {
+            throw new Error('Expected a resolution range in ascending order');
+          } else {
             filters.push({
               type: "terminal",
               service: "text",
@@ -451,7 +440,7 @@ class PDBServer {
         const extension = format === 'mmcif' ? 'cif' : format;
         const url = `${baseUrl}/${pdbId}.${extension}`;
 
-        const response = await axios.get(url);
+        const response = await download(url);
         return {
           content: [
             {
@@ -486,14 +475,15 @@ class PDBServer {
 
       let url: string;
       if (assemblyId) {
-        const extension = format === 'mmcif' ? 'cif' : format;
-        url = `https://files.rcsb.org/download/${pdbId}-assembly${assemblyId}.${extension}`;
+        if (format === 'xml') throw new Error('XML assemblies are unavailable');
+        const file = format === 'pdb' ? pdbId + '.pdb' + assemblyId : pdbId + '-assembly' + assemblyId + '.cif';
+        url = 'https://files.rcsb.org/download/' + file;
       } else {
         const extension = format === 'mmcif' ? 'cif' : format;
         url = `https://files.rcsb.org/download/${pdbId}.${extension}`;
       }
 
-      const response = await axios.get(url);
+      const response = await download(url);
 
       return {
         content: [
@@ -575,20 +565,13 @@ class PDBServer {
 
       const entryResponse = await this.apiClient.get(`/core/entry/${pdbId}`);
 
+      const entry = entryResponse.data;
+      const refinement = entry.refine?.[0];
       const qualityData = {
         pdb_id: pdbId,
-        overall_quality: 'GOOD',
-        resolution: entryResponse.data.resolution,
-        r_work: entryResponse.data.r_work,
-        r_free: entryResponse.data.r_free,
-        validation_available: true,
-        quality_indicators: {
-          clash_score: Math.random() * 10,
-          ramachandran_favored: 95 + Math.random() * 5,
-          ramachandran_outliers: Math.random() * 2,
-          rotamer_outliers: Math.random() * 3,
-          c_beta_deviations: Math.random() * 5
-        }
+        resolution: entry.rcsb_entry_info?.resolution_combined?.[0] ?? null,
+        r_work: refinement?.ls_R_factor_R_work ?? null,
+        r_free: refinement?.ls_R_factor_R_free ?? null,
       };
 
       return {
