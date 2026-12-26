@@ -1,85 +1,69 @@
-![PDB MCP Server Logo](pdb-mcp-server-logo.png)
-# PDB MCP Server
+# Protein Data Bank MCP server
 
-A Model Context Protocol (MCP) server that provides access to the Protein Data Bank (PDB) - the worldwide repository of information about the 3D structures of proteins, nucleic acids, and complex assemblies.
+Search experimental structure records and retrieve entries and quality information.
 
-## Features
+A missing quality field can be `null`. Check the experimental method before comparing measurements.
 
-### Tools
+## Connect a client
 
-- **search_structures**: Search PDB database for protein structures by keyword, protein name, or PDB ID
-- **get_structure_info**: Get detailed information for a specific PDB structure
-- **download_structure**: Download structure coordinates in various formats (PDB, mmCIF, XML)
-- **search_by_uniprot**: Find PDB structures associated with a UniProt accession
-- **get_structure_quality**: Get structure quality metrics and validation data
+Use Node.js 26 or later. Run these commands in the repository directory.
 
-### Resources
-
-- **pdb://structure/{pdb_id}**: Complete structure information for a PDB ID
-- **pdb://coordinates/{pdb_id}**: Structure coordinates in PDB format
-
-## Installation
-
-```bash
-npm install
-npm run build
+```sh
+npm ci
+npm test
 ```
 
-## Usage
-
-### With Claude Desktop
-
-Add to your `claude_desktop_config.json`:
+Replace `/absolute/path/to` with the directory that contains your checkout. Add this entry to your client’s Model Context Protocol (MCP) configuration. The client starts the server over standard input and output.
 
 ```json
 {
   "mcpServers": {
-    "pdb-server": {
+    "pdb": {
       "command": "node",
-      "args": ["/path/to/pdb-server/build/index.js"]
+      "args": [
+        "/absolute/path/to/pdb-mcp-server/build/index.js"
+      ]
     }
   }
 }
 ```
 
-### Example Queries
+## Try a request
 
-1. **Search for insulin structures**:
+Select `get_structure_quality` in your MCP client. Pass this JSON as the tool arguments.
 
-   ```
-   Use the search_structures tool to find insulin protein structures
-   ```
+```json
+{
+  "pdb_id": "4HHB"
+}
+```
 
-2. **Get information about a specific structure**:
+## Use with BioClaw
 
-   ```
-   Get detailed information about PDB structure 1ABC using get_structure_info
-   ```
+Set `PDB_MCP_SERVER_PATH` in BioClaw’s `.env` to the absolute path of this checkout. Run `npm run test:proteins` from BioClaw to check the [whole suite](https://github.com/DanielTillett/bioclaw/blob/main/docs/servers.md). Prepare the other servers in the suite first.
 
-3. **Download structure coordinates**:
+## Operation reference
 
-   ```
-   Download the PDB file for structure 1ABC using download_structure
-   ```
+The server exposes 5 tools and 5 operations.
 
-4. **Find structures for a UniProt protein**:
+These tools take arguments directly. Use `tools/list` for the full schema. A dash means that the schema has no required fields.
 
-   ```
-   Find PDB structures for UniProt accession P01308 using search_by_uniprot
-   ```
+| Tool | Required fields |
+| --- | --- |
+| `search_structures` | `query` |
+| `get_structure_info` | `pdb_id` |
+| `download_structure` | `pdb_id` |
+| `search_by_uniprot` | `uniprot_id` |
+| `get_structure_quality` | `pdb_id` |
 
-5. **Check structure quality**:
+## Read a resource
 
-   ```
-   Get validation metrics for PDB structure 1ABC using get_structure_quality
-   ```
+If your client supports MCP resources, call `resources/templates/list` to see the available templates. Replace the fields in braces with your values and use `resources/read` to retrieve a record.
 
-6. **Access resources directly**:
-   ```
-   Show me the resource pdb://structure/1abc
-   ```
+- `pdb://structure/{pdb_id}`
+- `pdb://coordinates/{pdb_id}`
 
-## API Integration
+## API integration
 
 This server integrates with:
 
@@ -91,16 +75,7 @@ This server integrates with:
 
 The supported formats are PDB, mmCIF and XML. Assembly downloads accept PDB or mmCIF. Quality results include the first reported resolution, R-work and R-free values when available. Missing values are null. The server does not assign an overall rating.
 
-## Complementary Servers
-
-This PDB server works well with:
-
-- **UniProt MCP Server**: For protein sequence and functional information
-- **AlphaFold MCP Server**: For predicted protein structures
-
-Together, these provide comprehensive access to protein structure and function data.
-
-## Error Handling
+## Error handling
 
 The server includes robust error handling for:
 
@@ -109,19 +84,6 @@ The server includes robust error handling for:
 - API rate limiting
 - Missing structure files
 - Malformed requests
-
-## Development
-
-```bash
-# Install dependencies
-npm install
-
-# Build the server
-npm run build
-
-# Run in development mode
-npm run dev
-```
 
 ## Attribution
 
@@ -140,7 +102,3 @@ howpublished = {https://github.com/Augmented-Nature/PDB-MCP-Server},
 note = {Accessed: 2025-06-29}
 }
 ```
-
-## Local checks
-
-Use Node.js 26 or later. Run `npm ci` and `npm test` to compile and test over MCP stdio using offline fixtures. Run `npm start` to start the built server.
