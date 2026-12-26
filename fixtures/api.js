@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 axios.defaults.adapter = async config => {
+  if (config.url.endsWith('/3abc.pdb')) return { config, data: JSON.stringify({ unrelated: true }) };
   const { url } = config;
   if (url.startsWith('https://files.rcsb.org/') && config.timeout) return { data: '<html>maintenance</html>' };
   if (url === '/query') {

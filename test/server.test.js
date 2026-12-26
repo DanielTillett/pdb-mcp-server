@@ -47,3 +47,7 @@ test('expands the NMR shorthand into exact methods', async () => {
   assert.equal(page.filter.logical_operator, 'or');
   assert.deepEqual(page.filter.nodes.map(node => node.parameters.value), ['SOLUTION NMR', 'SOLID-STATE NMR']);
 });
+
+test('rejects an invalid provider record', async () => {
+  await assert.rejects(call('download_structure', { pdb_id: '3ABC', format: 'pdb' }), /Unexpected structure file format/i);
+});

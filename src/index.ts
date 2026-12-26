@@ -106,7 +106,7 @@ class PDBServer {
     });
 
     this.apiClient.interceptors.response.use(response => {
-      if (!response.data?.rcsb_id) throw new Error('Invalid RCSB entry');
+      if (typeof response.data?.rcsb_id !== 'string' || response.config.url?.split('/').pop()?.toUpperCase() !== response.data.rcsb_id.toUpperCase()) throw new Error('Invalid RCSB entry');
       return response;
     });
     this.rcsb_apiClient.interceptors.response.use(response => {
@@ -484,6 +484,13 @@ class PDBServer {
       }
 
       const response = await download(url);
+      const body = response.data;
+      const valid = typeof body === 'string' && (format === 'xml'
+        ? /<(?:PDBx:)?datablock\b/i.test(body)
+        : format === 'mmcif'
+        ? /^data_\S+/im.test(body)
+        : /^(?:HEADER|ATOM  |HETATM|MODEL )/m.test(body));
+      if (!valid) throw new Error('Unexpected structure file format');
 
       return {
         content: [
